@@ -3,7 +3,44 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Meal planner</title>
 <meta name="claude:search" content="A weekly meal planner for easy frozen and microwave foods. Drag foods into breakfast, lunch, snack, dinner and night slots for each day and watch calories and protein against daily targets. Pick a premade week, take swap suggestions, and get a shopping list with pack counts. Dark navy fitness app style with big condensed numbers.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Saira+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Saira+Condensed:wght@600;700;800&display=swap" rel="stylesheet"><script>/* Rack Log account sync through Supabase. One table, racklog_docs: one row per document (config/main, food/2026-12-22, sessions/<id>, planner/main...).
+   In the app, requests go through the native bridge (RackEncoder.httpx); in a browser they use fetch. */
+window.RLSB=(function(){
+ const URL='https://cavdjgqiswueczdelfuc.supabase.co',KEY='sb_publishable_oCKf7fnLOXTl2DDkr-uDFA_z9ytsBdG',SK='rl-sb-session';
+ let ses=null;try{ses=JSON.parse(localStorage.getItem(SK)||'null');}catch(e){}
+ const keepSes=s=>{ses=s;try{if(s)localStorage.setItem(SK,JSON.stringify(s));else localStorage.removeItem(SK);}catch(e){}};
+ let nid=0,prev=null;const wait={};
+ function mine(id,code,body,err){if(wait[id]){const w=wait[id];delete wait[id];w({code:+code||0,body:body||'',err:err||''});return;}if(prev)return prev.apply(this,arguments);}
+ const hook=()=>{if(window.__http!==mine){prev=window.__http;window.__http=mine;}};
+ const native=()=>window.RackEncoder&&typeof RackEncoder.httpx==='function';
+ async function raw(method,url,headers,body){
+  if(native()){hook();const id='sb'+(++nid)+'-'+Date.now();return new Promise(res=>{const t=setTimeout(()=>{delete wait[id];res({code:0,body:'',err:'timed out'});},40000);
+   wait[id]=r=>{clearTimeout(t);res(r);};try{RackEncoder.httpx(id,method,url,JSON.stringify(headers),body==null?'':body);}catch(e){clearTimeout(t);delete wait[id];res({code:0,body:'',err:String(e)});}});}
+  try{const r=await fetch(url,{method,headers,body:body==null?undefined:body});return{code:r.status,body:await r.text(),err:''};}catch(e){return{code:0,body:'',err:String(e&&e.message||e)};}}
+ const js=t=>{try{return JSON.parse(t||'null');}catch(e){return null;}};
+ async function auth(path,obj){const r=await raw('POST',URL+'/auth/v1/'+path,{apikey:KEY,'Content-Type':'application/json'},JSON.stringify(obj));return{r,j:js(r.body)||{}};}
+ function keep(j){if(!j||!j.access_token)return false;keepSes({at:j.access_token,rt:j.refresh_token,exp:Date.now()+((j.expires_in||3600)-90)*1000,uid:j.user&&j.user.id,email:j.user&&j.user.email});return true;}
+ function why(r,j){if(!r.code)return 'Could not reach the sync server. Check your connection.';const m=j.msg||j.error_description||j.message||'';
+  if(/invalid login/i.test(m))return 'Email or password is wrong.';if(/not confirmed/i.test(m))return 'Tap the link in the email Supabase sent you first, then sign in.';if(/signups? not allowed/i.test(m))return 'New accounts are turned off.';return m||('Error '+r.code);}
+ async function signIn(email,pw){const{r,j}=await auth('token?grant_type=password',{email:String(email).trim(),password:pw});return keep(j)?{ok:true}:{ok:false,msg:why(r,j)};}
+ async function signUp(email,pw){const{r,j}=await auth('signup',{email:String(email).trim(),password:pw});if(keep(j))return{ok:true};
+  if(r.code>=200&&r.code<300)return{ok:false,confirm:true,msg:'Account made. Open the email from Supabase, tap the link, then come back and sign in.'};return{ok:false,msg:why(r,j)};}
+ let refreshing=null;
+ async function token(){if(!ses)return null;if(Date.now()<ses.exp)return ses.at;
+  if(!refreshing)refreshing=(async()=>{const{r,j}=await auth('token?grant_type=refresh_token',{refresh_token:ses.rt});if(keep(j))return ses.at;if(r.code>=400&&r.code<500)keepSes(null);return null;})().finally(()=>{refreshing=null;});
+  return refreshing;}
+ async function rest(method,q,body,extra){const at=await token();if(!at)throw new Error(ses?'offline':'signed out');
+  const r=await raw(method,URL+'/rest/v1/racklog_docs'+q,Object.assign({apikey:KEY,Authorization:'Bearer '+at,'Content-Type':'application/json'},extra||{}),body==null?null:JSON.stringify(body));
+  if(r.code<200||r.code>=300)throw new Error('sync '+r.code+' '+(r.err||String(r.body).slice(0,160)));return js(r.body);}
+ const enc=encodeURIComponent;
+ const db={
+  doc(p){return{async get(){const a=await rest('GET','?select=data&id=eq.'+enc(p));return{exists:!!(a&&a.length),data:()=>a&&a[0]?a[0].data:undefined};},
+   async set(v){await rest('POST','?on_conflict=user_id,id',[{user_id:ses.uid,id:p,data:v,updated_at:new Date().toISOString()}],{Prefer:'resolution=merge-duplicates,return=minimal'});}};},
+  collection(n){let lim=1000;const o={limit(k){lim=k;return o;},async get(){const a=await rest('GET','?select=id,data&id=like.'+enc(n+'/')+'*&limit='+lim);
+   return{docs:(a||[]).map(x=>({id:x.id.slice(n.length+1),data:()=>x.data}))};}};return o;}};
+ return{signIn,signUp,signOut(){keepSes(null);},get user(){return ses?{email:ses.email,uid:ses.uid}:null;},db};
+})();
+</script>
 <style>
 :root{--bg:#eef1f4;--panel:#fff;--panel2:#e3e8ee;--ink:#141b24;--mute:#566474;--line:#cfd7e0;--accent:#1d5fae;--accent-ink:#fff;--good:#1f7a4d;--warn:#a65f00;--bad:#b3261e;--disp:"Saira Condensed","Arial Narrow",sans-serif;--body:"Atkinson Hyperlegible",system-ui,sans-serif;color-scheme:light}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10151c;--panel:#1a212b;--panel2:#262f3b;--ink:#eef2f6;--mute:#9dabb9;--line:#323d4b;--accent:#6aa9ec;--accent-ink:#0c1420;--good:#55c38a;--warn:#e7a94a;--bad:#f0837a;color-scheme:dark}}
@@ -260,7 +297,17 @@ function load(saved){let s=saved;if(!s||!s.week){try{s=JSON.parse(localStorage.g
  S=Object.assign(fresh(),s||{});S.day=todayIdx();
  if((S.v||1)<2){if(S.t&&S.t.k===2070&&S.t.p===183)S.t={k:2150,p:160,c:230,f:65};S.v=2;}
  const t=ymd();Object.keys(S.logged).forEach(k=>{if(k!==t)delete S.logged[k];});if(S.tday&&S.tday.date!==t)S.tday=null;}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+const SYNC=['week','plan','edited','have','over','mine','tday','t','logged'];
+const syncData=()=>{const o={};SYNC.forEach(k=>o[k]=S[k]===undefined?null:S[k]);return o;};
+let lastJ=null,pushT=0;
+function save(){const j=JSON.stringify(syncData());if(lastJ!==null&&j!==lastJ){S.ua=Date.now();clearTimeout(pushT);pushT=setTimeout(push,1200);}lastJ=j;try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+function push(){const d=Object.assign(syncData(),{ua:S.ua||Date.now()});if(EMB){toApp({type:'plan',data:d});return;}
+ if(window.RLSB&&RLSB.user){setSync('Saving...');RLSB.db.doc('planner/main').set({plan:d,updatedAt:d.ua}).then(()=>setSync('Synced'),e=>setSync(/signed out/.test(e.message)?'Signed out':'Offline, will retry'));}}
+function applyRemote(r){if(!r||typeof r!=='object'||!r.week||(r.ua||0)<=(S.ua||0))return false;SYNC.forEach(k=>{if(k in r&&r[k]!==null)S[k]=r[k];else if(k==='tday')S.tday=null;});S.ua=r.ua;
+ lastJ=JSON.stringify(syncData());try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}return true;}
+let syncMsg='';function setSync(m){syncMsg=m;const e=document.getElementById('sbst');if(e)e.textContent=m;}
+async function pullPlan(){if(EMB||!window.RLSB||!RLSB.user)return;try{const r=await RLSB.db.doc('planner/main').get();const v=r.exists?r.data():null;
+ if(v&&applyRemote(Object.assign({},v.plan,{ua:v.updatedAt||(v.plan&&v.plan.ua)||0}))){draw();}else if(!v||(S.ua||0)>(v.updatedAt||0))push();setSync('Synced');}catch(e){setSync(/signed out/.test(e.message)?'Signed out':'Offline');}}
 const hist=[];
 function snap(){hist.push(JSON.stringify({week:S.week,plan:S.plan,edited:S.edited,tday:S.tday||null}));if(hist.length>40)hist.shift();}
 function change(fn,keepPlan){snap();fn();if(!keepPlan)S.edited=true;save();draw();}
@@ -343,7 +390,7 @@ function applyMove(d,mv){change(()=>{const sl=W(d)[mv.s];
 let EMB=false;const $=id=>document.getElementById(id);
 function toApp(msg){try{parent.postMessage(Object.assign({rl:1},msg),'*');}catch(e){}}
 addEventListener('message',e=>{if(e.source!==parent||!e.data||e.data.rl!==1)return;const m=e.data;
- if(m.type==='targets'){EMB=true;$('back').hidden=false;if(m.k&&m.p)S.t={k:R(m.k),p:R(m.p),c:R(m.c||S.t.c),f:R(m.f||S.t.f)};if(m.theme)document.documentElement.dataset.theme=m.theme;save();draw();}
+ if(m.type==='targets'){EMB=true;$('back').hidden=false;if(m.plan&&applyRemote(m.plan)){}else if(!m.plan||(S.ua||0)>(m.plan.ua||0))setTimeout(push,300);if(m.k&&m.p)S.t={k:R(m.k),p:R(m.p),c:R(m.c||S.t.c),f:R(m.f||S.t.f)};if(m.theme)document.documentElement.dataset.theme=m.theme;save();draw();}
  if(m.type==='logged')toast(m.n+' food'+(m.n===1?'':'s')+' added to Rack Log');
  if(m.type==='back'){if(sheetOpen())closeSheet();else if(!$('tray').classList.contains('closed'))setTray(false);else toApp({type:'close'});}});
 $('back').onclick=()=>toApp({type:'close'});
@@ -351,6 +398,8 @@ const entry=(id,q)=>{const m=mac(id),f=food(id);return{n:f.n,p:+m.p.toFixed(1),c
 function logSlots(d,ss){const items=[];ss.forEach(s=>W(d)[s].forEach(([id,q])=>items.push(entry(id,q))));if(!items.length)return;
  const t=ymd();S.logged[t]=S.logged[t]||{};ss.forEach(s=>S.logged[t][d+'-'+s]=1);save();
  if(EMB){toApp({type:'log',items});draw();return;}
+ if(window.RLSB&&RLSB.user){draw();(async()=>{try{const ref=RLSB.db.doc('food/'+t),r=await ref.get(),v=r.exists?r.data()||{}:{};await ref.set({entries:(v.entries||[]).concat(items),updatedAt:Date.now()});toast(items.length+' food'+(items.length===1?'':'s')+' added to Rack Log');}
+  catch(e){ss.forEach(s=>delete S.logged[t][d+'-'+s]);save();draw();toast('Could not reach Rack Log. Try again.');}})();return;}
  const code='RLMEAL1:'+btoa(unescape(encodeURIComponent(JSON.stringify(items))));
  openSheet(`<h2>Send to Rack Log</h2><p class="mute small">Opened outside the app, so copy this code. In Rack Log: Food tab, Meal plan, Paste code.</p><textarea class="code" readonly id="code">${esc(code)}</textarea><div class="row"><button class="btn pri" id="cp">Copy code</button><button class="btn" data-close>Done</button></div>`);
  $('cp').onclick=async()=>{try{await navigator.clipboard.writeText(code);toast('Code copied');}catch(e){$('code').select();toast('Select and copy the code');}};draw();}
@@ -375,6 +424,8 @@ function weekView(){let K=0,P=0;const rows=DN.map((n,d)=>{const x=dayTot(d);K+=x
  <div class="avg"><div><span class="num">${fmt(K/7)}</span><span class="mute"> avg cal (target ${fmt(S.t.k)})</span></div><div><span class="num">${R(P/7)} g</span><span class="mute"> avg protein (target ${S.t.p} g)</span></div></div></section>
  <h2 class="hd">Premade weeks</h2>${Object.entries(PLANS).map(([k,p])=>`<section class="pl ${S.plan===k&&!S.edited?'on':''}"><div><h3>${esc(p.n)}</h3><p class="small mute">${esc(p.d)}</p><p class="num pn">${fmt(avg(p.w,'k'))} cal · ${avg(p.w,'p')} g protein a day</p></div><button class="btn ${S.plan===k&&!S.edited?'':'pri'}" data-plan="${k}">${S.plan===k&&!S.edited?'In use':'Use this week'}</button></section>`).join('')}
  <section class="sum"><h2>Daily targets</h2><p class="small mute">${EMB?'From your Rack Log food plan.':'Rack Log fills these in when you open the planner from the app.'}</p><div class="ed">${[['k','Calories'],['p','Protein g'],['c','Carbs g'],['f','Fat g']].map(([k,l])=>`<label>${l}<input id="t-${k}" type="number" inputmode="numeric" value="${S.t[k]}"></label>`).join('')}</div></section>
+ ${EMB||!window.RLSB?'':(RLSB.user?`<section class="sum"><h2>Sync with Rack Log</h2><p class="small">Signed in as <b>${esc(RLSB.user.email||'')}</b>. <span id="sbst" class="mute">${esc(syncMsg)}</span></p><p class="small mute">Your plan and "Ate it" logs go straight to the app.</p><div class="row"><button class="btn" id="sbnow">Sync now</button><button class="btn" id="sbout">Sign out</button></div></section>`
+ :`<section class="sum"><h2>Sync with Rack Log</h2><p class="small mute">Sign in with the account you made in the app (More, Account and sync).</p><label class="field"><span>Email</span><input id="sb-e" type="email" autocomplete="email"></label><label class="field"><span>Password</span><input id="sb-p" type="password" autocomplete="current-password"></label><div class="row"><button class="btn pri" id="sbin">Sign in</button></div><p class="small" id="sbst">${esc(syncMsg)}</p></section>`)}
  <section class="sum"><h2>Add your own food</h2><p class="small mute">For anything not in the list. Numbers per serving from the label.</p><label class="field"><span>Name</span><input id="m-n" placeholder="Name on the box"></label><label class="field"><span>Serving</span><input id="m-u" placeholder="1 bowl"></label><div class="ed" style="margin-top:8px">${[['k','Calories'],['p','Protein'],['c','Carbs'],['f','Fat']].map(([k,l])=>`<label>${l}<input id="m-${k}" type="number" inputmode="decimal"></label>`).join('')}</div><div class="row"><button class="btn pri" id="madd">Add food</button></div>${S.mine.length?`<p class="small mute">Yours: ${S.mine.map(m=>esc(m.n)).join(', ')}</p>`:''}</section>`;}
 function shopList(){const need={};const add=(id,q)=>{const f=food(id);if(f.parts){f.parts.forEach(([p,pq])=>add(p,pq*q));return;}need[id]=(need[id]||0)+q;};
  S.week.forEach(day=>day.flat().forEach(([id,q])=>add(id,q)));return need;}
@@ -448,6 +499,9 @@ function bind(){const a=$('app');
  on('fallback',()=>{change(()=>setDay(S.day,clone(FALLBACK)));toast('Fallback day loaded: chimis, strips, ice cream',true);});
  on('copyday',()=>copySheet(S.day));
  on('fill',fillSheet);
+ on('sbin',async()=>{const e=$('sb-e').value.trim(),pw=$('sb-p').value;if(!e||!pw){setSync('Type your email and password.');return;}setSync('Signing in...');const r=await RLSB.signIn(e,pw);if(r.ok){syncMsg='';draw();pullPlan();}else setSync(r.msg);});
+ on('sbnow',()=>{setSync('Syncing...');pullPlan();});
+ on('sbout',()=>{RLSB.signOut();syncMsg='';draw();});
  on('toplan',()=>change(()=>{S.tday=null;},true));
  on('clearday',()=>{change(()=>setDay(S.day,[[],[],[],[],[]]));toast(DN[S.day]+' cleared',true);});
  on('copylist',async()=>{const t='Shopping list\n'+listText();try{await navigator.clipboard.writeText(t);toast('List copied');}catch(e){openSheet(`<h2>Shopping list</h2><textarea class="code" readonly>${esc(t)}</textarea><div class="row"><button class="btn pri" data-close>Done</button></div>`);}});
@@ -495,7 +549,7 @@ document.addEventListener('keydown',e=>{const el=e.target.closest&&e.target.clos
  if(e.key==='Escape'&&sheetOpen())closeSheet();});
 
 /* ---------- start ---------- */
-function start(saved){load(saved);draw();toApp({type:'hello'});}
+function start(saved){load(saved);lastJ=JSON.stringify(syncData());draw();toApp({type:'hello'});setTimeout(pullPlan,400);addEventListener('focus',pullPlan);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pullPlan();});}
 const h=window.claude?.hot;if(h&&h.ready)h.ready(d=>start(d&&d.week?d:null));else start(null);
 window.__planner={get S(){return S;},PLANS,mac,dayTot,bestMove,shopList,food};
 }

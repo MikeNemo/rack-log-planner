@@ -297,7 +297,7 @@ function load(saved){let s=saved;if(!s||!s.week){try{s=JSON.parse(localStorage.g
  S=Object.assign(fresh(),s||{});S.day=todayIdx();
  if((S.v||1)<2){if(S.t&&S.t.k===2070&&S.t.p===183)S.t={k:2150,p:160,c:230,f:65};S.v=2;}
  const t=ymd();Object.keys(S.logged).forEach(k=>{if(k!==t)delete S.logged[k];});if(S.tday&&S.tday.date!==t)S.tday=null;}
-const SYNC=['week','plan','edited','have','over','mine','tday','t','logged'];
+const SYNC=['week','plan','edited','have','over','mine','tday','t','logged','lastq'];
 const syncData=()=>{const o={};SYNC.forEach(k=>o[k]=S[k]===undefined?null:S[k]);return o;};
 let lastJ=null,pushT=0;
 function save(){const j=JSON.stringify(syncData());if(lastJ!==null&&j!==lastJ){S.ua=Date.now();clearTimeout(pushT);pushT=setTimeout(push,1200);}lastJ=j;try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
@@ -440,8 +440,8 @@ function listText(){const need=shopList();return Object.keys(need).filter(id=>!S
 function tiles(){const q=$('q').value.trim().toLowerCase();
  $('cats').innerHTML=CATS.filter(c=>c[0]!=='mine'||S.mine.length).map(([k,l])=>`<button data-cat="${k}" aria-pressed="${S.cat===k}">${l}</button>`).join('');
  const list=allFoods().filter(f=>(S.cat==='all'||f.cat===S.cat)&&(!q||(f.n+' '+(f.b||'')).toLowerCase().includes(q)));
- $('tiles').innerHTML=list.map(f=>{const m=mac(f.id),dq=f.dq,de=dens(f.id),col=de>=12?'var(--good)':de>=6?'var(--accent)':'var(--line)';return`<button class="tile" data-drag="tile" data-id="${f.id}"><i class="pd" style="background:${col}"></i><b>${esc(f.n)}</b><span>${esc(qty(f.id,dq))} · ${fmt(m.k*dq)} cal · ${R(m.p*dq)}g</span></button>`;}).join('')||'<p class="mute">No match.</p>';
- $('tgt').textContent=`Tap to add to ${DN[S.day]} ${SL[S.tgt].toLowerCase()} · drag to any meal`;}
+ $('tiles').innerHTML=list.map(f=>{const m=mac(f.id),dq=lastQ(f.id),de=dens(f.id),col=de>=12?'var(--good)':de>=6?'var(--accent)':'var(--line)';return`<button class="tile" data-drag="tile" data-id="${f.id}"><i class="pd" style="background:${col}"></i><b>${esc(f.n)}</b><span>${esc(qty(f.id,dq))} · ${fmt(m.k*dq)} cal · ${R(m.p*dq)}g</span></button>`;}).join('')||'<p class="mute">No match.</p>';
+ $('tgt').textContent=`Tap a food to set the amount · drag to drop in your last amount`;}
 function setTray(open){const t=$('tray');t.classList.toggle('closed',!open);$('th').setAttribute('aria-expanded',open);$('tarrow').textContent=open?'Close ▼':'Open ▲';}
 $('th').onclick=()=>setTray($('tray').classList.contains('closed'));
 $('q').oninput=tiles;
@@ -461,8 +461,8 @@ function itemSheet(d,s,i){const [id,q]=W(d)[s][i],f=food(id),m=mac(id),ov=S.over
  ${f.parts?`<p class="small mute">Made of: ${f.parts.map(([p,pq])=>esc(qty(p,pq)+' '+food(p).n.toLowerCase())).join(', ')}.</p>`:`<details><summary class="small">Edit nutrition (per ${esc(qty(id,1))})</summary><div class="ed" style="margin-top:8px">${['k','p','c','f'].map(k=>`<label>${{k:'Calories',p:'Protein',c:'Carbs',f:'Fat'}[k]}<input id="o-${k}" type="number" inputmode="decimal" value="${m[k]}"></label>`).join('')}</div><div class="row"><button class="btn" id="osave">Save numbers</button>${ov?'<button class="btn" id="oreset">Use label</button>':''}</div></details>`}
  <div class="row"><button class="btn" id="every">Put in every ${SL[s].toLowerCase()}</button><button class="btn" id="rm" style="color:var(--bad)">Remove</button><button class="btn pri" data-close>Done</button></div>`);
  const step=KEEP.has(id)?.5:1;
- $('qm').onclick=()=>{const it=W(d)[s][i];if(it[1]-step<=0)return;change(()=>it[1]=R((it[1]-step)*10)/10);itemSheet(d,s,i);};
- $('qp').onclick=()=>{const it=W(d)[s][i];change(()=>it[1]=R((it[1]+step)*10)/10);itemSheet(d,s,i);};
+ $('qm').onclick=()=>{const it=W(d)[s][i];if(it[1]-step<=0)return;change(()=>{it[1]=R((it[1]-step)*10)/10;keepQ(it[0],it[1]);});itemSheet(d,s,i);};
+ $('qp').onclick=()=>{const it=W(d)[s][i];change(()=>{it[1]=R((it[1]+step)*10)/10;keepQ(it[0],it[1]);});itemSheet(d,s,i);};
  $('rm').onclick=()=>{change(()=>W(d)[s].splice(i,1));closeSheet();};
  $('every').onclick=()=>{change(()=>S.week.forEach((day,dd)=>{if(dd!==d&&!day[s].some(x=>x[0]===id))day[s].push([id,q]);}));closeSheet();toast(f.n+' added to every '+SL[s].toLowerCase());};
  $('sheet').querySelectorAll('[data-swap]').forEach(b=>b.onclick=()=>{change(()=>W(d)[s][i]=[b.dataset.swap,+b.dataset.q]);closeSheet();});
@@ -511,7 +511,22 @@ $('cats').addEventListener('click',e=>{const b=e.target.closest('[data-cat]');if
 
 /* ---------- drag and tap ---------- */
 let P=null;const HOLD=230;
-function addFood(id,d,s){const f=food(id);change(()=>{const sl=W(d)[s],e=sl.find(x=>x[0]===id);if(e)e[1]+=f.dq;else sl.push([id,f.dq]);});toast(`${f.n} added to ${DN[d]} ${SL[s].toLowerCase()}`,true);}
+/* the amount you used last time for this food, or its usual portion */
+const lastQ=id=>{const v=(S.lastq||{})[id];return v>0?v:food(id).dq;};
+const keepQ=(id,q)=>{if(q>0){S.lastq=Object.assign({},S.lastq);S.lastq[id]=q;}};
+function addFood(id,d,s,q){const f=food(id);q=q>0?q:lastQ(id);change(()=>{const sl=W(d)[s],e=sl.find(x=>x[0]===id);if(e)e[1]=R((e[1]+q)*10)/10;else sl.push([id,q]);keepQ(id,q);});toast(`${f.n}, ${qty(id,q)}, added to ${DN[d]} ${SL[s].toLowerCase()}`,true);}
+/* tapping a food opens this, starting from the last amount, so it can change before it goes in */
+function addSheet(id){const f=food(id),step=KEEP.has(id)?.5:1;let q=lastQ(id),s=S.tgt;
+ const show=()=>{const m=mac(id);openSheet(`<h2>${esc(f.n)}</h2><p class="brand">${esc(f.b||'')}${f.est?' · numbers are a close estimate':''}</p>
+ <div class="stepr"><button id="aqm" aria-label="Less">−</button><output id="aqo">${esc(qty(id,q))}</output><button id="aqp" aria-label="More">+</button></div>
+ <div class="facts"><div><b>${fmt(m.k*q)}</b><span>cal</span></div><div><b>${R(m.p*q)}</b><span>protein</span></div><div><b>${R(m.c*q)}</b><span>carbs</span></div><div><b>${R(m.f*q)}</b><span>fat</span></div></div>
+ <p class="small mute">Starts at the amount you used last time.</p>
+ <div class="seg" style="margin-top:8px;flex-wrap:wrap">${SL.map((n,i)=>`<button data-as="${i}" aria-pressed="${i===s}">${n}</button>`).join('')}</div>
+ <div class="row"><button class="btn pri" id="aadd">Add to ${DN[S.day]} ${SL[s].toLowerCase()}</button><button class="btn" data-close>Cancel</button></div>`);
+  $('aqm').onclick=()=>{if(q-step>0){q=R((q-step)*10)/10;show();}};$('aqp').onclick=()=>{q=R((q+step)*10)/10;show();};
+  $('sheet').querySelectorAll('[data-as]').forEach(b=>b.onclick=()=>{s=+b.dataset.as;show();});
+  $('aadd').onclick=()=>{closeSheet();if(s!==S.tgt){S.tgt=s;}addFood(id,S.day,s,q);};};
+ show();}
 function dropAt(x,y){const g=$('ghost');if(g)g.style.display='none';const el=document.elementFromPoint(x,y);if(g)g.style.display='';return el&&el.closest('[data-drop]');}
 function hot(el){document.querySelectorAll('.hot').forEach(e=>e!==el&&e.classList.remove('hot'));if(el)el.classList.add('hot');}
 function begin(){P.on=true;const g=document.createElement('div');g.className='ghost';g.id='ghost';
@@ -524,7 +539,7 @@ function move(x,y){P.x=x;P.y=y;const g=$('ghost');if(g){g.style.left=x+'px';g.st
 function auto(){if(!P||!P.on||!P.vy){if(P)P.raf=0;return;}scrollBy(0,P.vy);hot(dropAt(P.x,P.y));P.raf=requestAnimationFrame(auto);}
 function finish(cancel){if(!P)return;const p=P;P=null;clearTimeout(p.timer);const t=p.on&&!cancel?dropAt(p.x,p.y):null;if(p.on)$('tray').classList.toggle('away',S.tab!=='day');
  const g=$('ghost');if(g)g.remove();$('trash').classList.remove('show');hot(null);document.querySelectorAll('.lift').forEach(e=>e.classList.remove('lift'));
- if(!p.on){if(!cancel&&!p.moved){if(p.kind==='tile')addFood(p.id,S.day,S.tgt);else itemSheet(p.d,p.s,p.i);}return;}
+ if(!p.on){if(!cancel&&!p.moved){if(p.kind==='tile')addSheet(p.id);else itemSheet(p.d,p.s,p.i);}return;}
  if(!t)return;
  const kind=t.dataset.drop;
  if(p.kind==='tile'){if(kind==='slot')addFood(p.id,+t.dataset.d,+t.dataset.s);else if(kind==='day')addFood(p.id,+t.dataset.d,S.tgt);return;}
@@ -545,7 +560,7 @@ document.addEventListener('mousedown',e=>{if(e.button===0)down(e,e.clientX,e.cli
 document.addEventListener('mousemove',e=>mv(e.clientX,e.clientY));
 document.addEventListener('mouseup',()=>finish(false));
 document.addEventListener('contextmenu',e=>{if(e.target.closest('[data-drag]'))e.preventDefault();});
-document.addEventListener('keydown',e=>{const el=e.target.closest&&e.target.closest('[data-drag]');if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(el.dataset.drag==='tile')addFood(el.dataset.id,S.day,S.tgt);else itemSheet(+el.dataset.d,+el.dataset.s,+el.dataset.i);}
+document.addEventListener('keydown',e=>{const el=e.target.closest&&e.target.closest('[data-drag]');if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(el.dataset.drag==='tile')addSheet(el.dataset.id);else itemSheet(+el.dataset.d,+el.dataset.s,+el.dataset.i);}
  if(e.key==='Escape'&&sheetOpen())closeSheet();});
 
 /* ---------- start ---------- */
